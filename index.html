@@ -61,6 +61,33 @@
   .riwayat-item:last-child { border-bottom: none; }
   .riwayat-item .waktu { color: #6b7280; font-size: 12px; }
   .empty { color: #9ca3af; font-size: 13px; font-style: italic; }
+
+  /* CHECKLIST */
+  .check-list { margin-top: 10px; }
+  .check-item {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 10px; border-radius: 8px;
+    background: #fff; border: 1px solid #e5e7eb;
+    margin-bottom: 6px; cursor: pointer;
+    font-size: 14px;
+  }
+  .check-item:hover { background: #f9fafb; }
+  .check-item input[type="checkbox"] {
+    width: 18px; height: 18px; accent-color: #2563eb;
+    cursor: pointer; flex-shrink: 0;
+  }
+  .check-item span.nm { flex: 1; }
+  .check-item small { color: #6b7280; font-size: 12px; }
+  .check-item.selected {
+    background: #eff6ff; border-color: #93c5fd;
+  }
+  .ringkasan {
+    margin-top: 8px; padding: 8px 10px; border-radius: 8px;
+    background: #fef3c7; border: 1px solid #fcd34d;
+    font-size: 13px; color: #92400e;
+  }
+  .ringkasan b { color: #78350f; }
+
   #qrModal {
     display: none; position: fixed; inset: 0;
     background: rgba(0,0,0,.85); z-index: 9999;
@@ -116,6 +143,7 @@
 let dbSiswa = [];
 let riwayat = [];
 let qrScanner = null;
+let keluargaAktif = null; // { waNorm, members: [] }
 
 // ============ UTIL ============
 function normalisasiWA(wa) {
@@ -168,6 +196,7 @@ function prosesCari() {
   const hasilDiv = document.getElementById('hasilCari');
   if (!input) {
     hasilDiv.innerHTML = '';
+    keluargaAktif = null;
     return;
   }
 
@@ -182,46 +211,123 @@ function prosesCari() {
 
   if (!found) {
     hasilDiv.innerHTML = `<div class="hasil" style="color:#991b1b;">❌ Data tidak ditemukan untuk: <b>${escapeHtml(input)}</b></div>`;
+    keluargaAktif = null;
     return;
   }
 
   const waNorm = normalisasiWA(found.wa);
+  const members = dbSiswa.filter(s => normalisasiWA(s.wa) === waNorm);
 
-  // Deteksi siblings: 1 nomor WA = 1 keluarga
-  const siblings = dbSiswa.filter(s => normalisasiWA(s.wa) === waNorm);
-  const isSiblings = siblings.length > 1;
+  keluargaAktif = { waNorm, members };
 
-  // Subjek pesan: nama kalau tunggal, "anak-anak" kalau siblings
-  const subjek = isSiblings ? 'anak-anak' : found.nama;
-
-  const pesan = encodeURIComponent(
-    `Halo, kami dari bimbel menginfokan bahwa ${subjek} sudah siap dijemput. Terima kasih.`
-  );
-  const waLink = `https://wa.me/${waNorm}?text=${pesan}`;
+  // Render kartu keluarga + checklist
+  const single = members.length === 1;
+  const checkedId = single ? members[0].kode || members[0].nama : null;
 
   hasilDiv.innerHTML = `
     <div class="hasil">
       <div class="nama">${escapeHtml(found.nama)}</div>
       <div class="meta">Kode: ${escapeHtml(found.kode || '-')} · WA: ${escapeHtml(found.wa)}</div>
-      ${isSiblings ? `
+      ${single ? '' : `
         <div class="sibling-box">
-          <b>⚠️ ${siblings.length} siswa terdeteksi dengan WA yang sama:</b>
-          <ul>${siblings.map(s => `<li>${escapeHtml(s.nama)}</li>`).join('')}</ul>
-          <div style="margin-top:6px; color:#6b7280; font-size:12px;">
-            Pesan akan dikirim sebagai "anak-anak".
+          <b>⚠️ ${members.length} siswa dengan WA yang sama:</b>
+          <div class="check-list" id="checkList">
+            ${members.map((s, idx) => `
+              <label class="check-item" data-id="${escapeAttr(s.kode || s.nama)}">
+                <input type="checkbox" value="${escapeAttr(s.kode || s.nama)}"
+                       onchange="onCheckChange()" ${idx === 0 ? 'checked' : ''}>
+                <span class="nm">${escapeHtml(s.nama)}</span>
+                <small>${escapeHtml(s.kode || '')}</small>
+              </label>
+            `).join('')}
           </div>
+          <div id="ringkasan" class="ringkasan"></div>
         </div>
-      ` : ''}
-      <button type="button" class="btn btn-wa" onclick="kirimWA('${escapeAttr(found.nama)}', '${waLink}')">
+      `}
+      <button type="button" class="btn btn-wa" id="btnKirim" onclick="kirimWADariKeluarga()">
         💬 Kirim WA ke Orang Tua
       </button>
     </div>
   `;
+
+  // Kalau single, tombol langsung aktif; kalau multi, update ringkasan
+  if (single) {
+    setBtnKirim(true, `💬 Kirim WA untuk ${found.nama}`);
+  } else {
+    onCheckChange();
+  }
 }
 
-function kirimWA(nama, waLink) {
+// ============ CHECKBOX LOGIC ============
+function getCheckedMembers() {
+  if (!keluargaAktif) return [];
+  const boxes = document.querySelectorAll('#checkList input[type="checkbox"]:checked');
+  const values = Array.from(boxes).map(b => b.value);
+  return keluargaAktif.members.filter(s => values.includes(s.kode || s.nama));
+}
+
+function onCheckChange() {
+  if (!keluargaAktif) return;
+
+  // Update visual selected
+  document.querySelectorAll('#checkList .check-item').forEach(el => {
+    const cb = el.querySelector('input[type="checkbox"]');
+    el.classList.toggle('selected', cb.checked);
+  });
+
+  const checked = getCheckedMembers();
+  const ringkasan = document.getElementById('ringkasan');
+
+  if (checked.length === 0) {
+    ringkasan.innerHTML = `<b>⚠️ Pilih minimal satu anak.</b>`;
+    setBtnKirim(false, '💬 Pilih anak dulu');
+    return;
+  }
+
+  let subjek;
+  if (checked.length === 1) {
+    subjek = checked[0].nama;
+  } else {
+    subjek = 'anak-anak';
+  }
+
+  if (checked.length === 1) {
+    ringkasan.innerHTML = `Pesan akan menyebut: <b>${escapeHtml(subjek)}</b>`;
+  } else {
+    ringkasan.innerHTML = `Pesan akan menyebut: <b>anak-anak</b> (${checked.map(s => escapeHtml(s.nama)).join(', ')})`;
+  }
+
+  setBtnKirim(true, `💬 Kirim WA (${checked.length} anak)`);
+}
+
+function setBtnKirim(aktif, label) {
+  const btn = document.getElementById('btnKirim');
+  if (!btn) return;
+  btn.disabled = !aktif;
+  btn.textContent = label;
+  btn.style.opacity = aktif ? '1' : '.5';
+  btn.style.cursor = aktif ? 'pointer' : 'not-allowed';
+}
+
+// ============ KIRIM WA ============
+function kirimWADariKeluarga() {
+  if (!keluargaAktif) return;
+  const checked = getCheckedMembers();
+  if (checked.length === 0) return;
+
+  const subjek = checked.length === 1 ? checked[0].nama : 'anak-anak';
+  const pesan = encodeURIComponent(
+    `Halo, kami dari bimbel menginfokan bahwa ${subjek} sudah siap dijemput. Terima kasih.`
+  );
+  const waLink = `https://wa.me/${keluargaAktif.waNorm}?text=${pesan}`;
+
   window.open(waLink, '_blank');
-  riwayat.unshift({ nama, waktu: new Date() });
+
+  const labelRiwayat = checked.length === 1
+    ? checked[0].nama
+    : `anak-anak (${checked.map(s => s.nama).join(', ')})`;
+
+  riwayat.unshift({ nama: labelRiwayat, waktu: new Date() });
   renderRiwayat();
 }
 
