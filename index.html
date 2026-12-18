@@ -54,7 +54,6 @@
     background: #eff6ff; border: 1px solid #bfdbfe; font-size: 13px;
   }
   .sibling-box b { color: #1e40af; }
-  .sibling-box ul { margin: 6px 0 0 18px; padding: 0; }
   .riwayat-item {
     padding: 8px 0; border-bottom: 1px solid #f3f4f6; font-size: 13px;
   }
@@ -62,7 +61,6 @@
   .riwayat-item .waktu { color: #6b7280; font-size: 12px; }
   .empty { color: #9ca3af; font-size: 13px; font-style: italic; }
 
-  /* CHECKLIST */
   .check-list { margin-top: 10px; }
   .check-item {
     display: flex; align-items: center; gap: 8px;
@@ -129,7 +127,6 @@
   <div id="riwayat"><div class="empty">Belum ada pesan dikirim hari ini.</div></div>
 </div>
 
-<!-- Modal Scanner QR -->
 <div id="qrModal">
   <div class="modal-box">
     <h3>Scan QR Siswa</h3>
@@ -143,7 +140,7 @@
 let dbSiswa = [];
 let riwayat = [];
 let qrScanner = null;
-let keluargaAktif = null; // { waNorm, members: [] }
+let keluargaAktif = null;
 
 // ============ UTIL ============
 function normalisasiWA(wa) {
@@ -155,6 +152,12 @@ function normalisasiWA(wa) {
 
 function formatWaktu(d) {
   return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[c]));
 }
 
 // ============ LOAD DATA ============
@@ -217,45 +220,34 @@ function prosesCari() {
 
   const waNorm = normalisasiWA(found.wa);
   const members = dbSiswa.filter(s => normalisasiWA(s.wa) === waNorm);
-
   keluargaAktif = { waNorm, members };
 
-  // Render kartu keluarga + checklist
-  const single = members.length === 1;
-  const checkedId = single ? members[0].kode || members[0].nama : null;
-
+  // SELALU tampilkan checklist, baik 1 anak maupun banyak
   hasilDiv.innerHTML = `
     <div class="hasil">
       <div class="nama">${escapeHtml(found.nama)}</div>
       <div class="meta">Kode: ${escapeHtml(found.kode || '-')} · WA: ${escapeHtml(found.wa)}</div>
-      ${single ? '' : `
-        <div class="sibling-box">
-          <b>⚠️ ${members.length} siswa dengan WA yang sama:</b>
-          <div class="check-list" id="checkList">
-            ${members.map((s, idx) => `
-              <label class="check-item" data-id="${escapeAttr(s.kode || s.nama)}">
-                <input type="checkbox" value="${escapeAttr(s.kode || s.nama)}"
-                       onchange="onCheckChange()" ${idx === 0 ? 'checked' : ''}>
-                <span class="nm">${escapeHtml(s.nama)}</span>
-                <small>${escapeHtml(s.kode || '')}</small>
-              </label>
-            `).join('')}
-          </div>
-          <div id="ringkasan" class="ringkasan"></div>
+      <div class="sibling-box">
+        <b>👨‍👩‍👧 ${members.length} siswa dengan WA ini:</b>
+        <div class="check-list" id="checkList">
+          ${members.map((s, idx) => `
+            <label class="check-item" data-id="${escapeHtml(s.kode || s.nama)}">
+              <input type="checkbox" value="${escapeHtml(s.kode || s.nama)}"
+                     onchange="onCheckChange()" ${idx === 0 ? 'checked' : ''}>
+              <span class="nm">${escapeHtml(s.nama)}</span>
+              <small>${escapeHtml(s.kode || '')}</small>
+            </label>
+          `).join('')}
         </div>
-      `}
+        <div id="ringkasan" class="ringkasan"></div>
+      </div>
       <button type="button" class="btn btn-wa" id="btnKirim" onclick="kirimWADariKeluarga()">
         💬 Kirim WA ke Orang Tua
       </button>
     </div>
   `;
 
-  // Kalau single, tombol langsung aktif; kalau multi, update ringkasan
-  if (single) {
-    setBtnKirim(true, `💬 Kirim WA untuk ${found.nama}`);
-  } else {
-    onCheckChange();
-  }
+  onCheckChange();
 }
 
 // ============ CHECKBOX LOGIC ============
@@ -269,7 +261,6 @@ function getCheckedMembers() {
 function onCheckChange() {
   if (!keluargaAktif) return;
 
-  // Update visual selected
   document.querySelectorAll('#checkList .check-item').forEach(el => {
     const cb = el.querySelector('input[type="checkbox"]');
     el.classList.toggle('selected', cb.checked);
@@ -277,36 +268,28 @@ function onCheckChange() {
 
   const checked = getCheckedMembers();
   const ringkasan = document.getElementById('ringkasan');
+  const btn = document.getElementById('btnKirim');
 
   if (checked.length === 0) {
     ringkasan.innerHTML = `<b>⚠️ Pilih minimal satu anak.</b>`;
-    setBtnKirim(false, '💬 Pilih anak dulu');
+    btn.disabled = true;
+    btn.textContent = '💬 Pilih anak dulu';
+    btn.style.opacity = '.5';
+    btn.style.cursor = 'not-allowed';
     return;
   }
 
-  let subjek;
   if (checked.length === 1) {
-    subjek = checked[0].nama;
-  } else {
-    subjek = 'anak-anak';
-  }
-
-  if (checked.length === 1) {
-    ringkasan.innerHTML = `Pesan akan menyebut: <b>${escapeHtml(subjek)}</b>`;
+    ringkasan.innerHTML = `Pesan akan menyebut: <b>${escapeHtml(checked[0].nama)}</b>`;
+    btn.textContent = `💬 Kirim WA untuk ${checked[0].nama}`;
   } else {
     ringkasan.innerHTML = `Pesan akan menyebut: <b>anak-anak</b> (${checked.map(s => escapeHtml(s.nama)).join(', ')})`;
+    btn.textContent = `💬 Kirim WA (${checked.length} anak)`;
   }
 
-  setBtnKirim(true, `💬 Kirim WA (${checked.length} anak)`);
-}
-
-function setBtnKirim(aktif, label) {
-  const btn = document.getElementById('btnKirim');
-  if (!btn) return;
-  btn.disabled = !aktif;
-  btn.textContent = label;
-  btn.style.opacity = aktif ? '1' : '.5';
-  btn.style.cursor = aktif ? 'pointer' : 'not-allowed';
+  btn.disabled = false;
+  btn.style.opacity = '1';
+  btn.style.cursor = 'pointer';
 }
 
 // ============ KIRIM WA ============
@@ -344,14 +327,6 @@ function renderRiwayat() {
      </div>`
   ).join('');
 }
-
-// ============ ESCAPE ============
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({
-    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
-  }[c]));
-}
-function escapeAttr(s) { return escapeHtml(s).replace(/'/g, "\\'"); }
 
 // ============ SCAN QR ============
 async function bukaScan() {
